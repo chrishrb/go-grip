@@ -24,6 +24,7 @@ import (
 	chroma_html "github.com/alecthomas/chroma/v2/formatters/html"
 	"github.com/alecthomas/chroma/v2/styles"
 	"github.com/chrishrb/go-grip/defaults"
+	"github.com/coder/websocket"
 )
 
 const defaultHTMLTitle = "go-grip - markdown preview"
@@ -43,7 +44,7 @@ type Server struct {
 // one browser reload.
 const reloadDebounce = 100 * time.Millisecond
 
-// eventsPath is the live reload stream endpoint.
+// eventsPath is the live reload WebSocket endpoint.
 const eventsPath = "/__grip/events"
 
 // reloading reports whether live reload is on: requested and backed by a
@@ -140,7 +141,8 @@ func (s *Server) debugging(ctx context.Context) bool {
 }
 
 // statusRecorder captures the status code and body size of a response. It
-// forwards Flush, which serveEvents needs to stream.
+// forwards Flush, and Unwrap lets the live reload WebSocket reach the
+// underlying writer's Hijack.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
@@ -243,9 +245,15 @@ func (s *Server) newHandler(fsys http.FileSystem) http.Handler {
 	}))
 }
 
-// serveEvents streams Server-Sent Events to one page: a "reload" event each
-// time something that page shows has changed. The page names itself in the
-// path query parameter.
+// reloadWriteTimeout bounds how long sending one reload message may block on
+// a page that has stopped reading.
+const reloadWriteTimeout = 5 * time.Second
+
+// serveEvents holds a WebSocket open to one page and sends it a "reload"
+// text message each time something that page shows has changed. The page
+// names itself in the path query parameter. A WebSocket rather than a
+// long-lived HTTP response, because browsers cap concurrent HTTP/1.1
+// connections per host at about six, which stalled the seventh open page.
 func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request, root *Root, absRoot string) {
 	page := r.URL.Query().Get("path")
 	start := time.Now()
@@ -253,11 +261,6 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request, root *Root,
 	if !ok {
 		s.log.Warn("live reload request rejected", "page", page)
 		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
-		return
-	}
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		s.serverError(w, r, errors.New("response writer does not support streaming"))
 		return
 	}
 	ws.Page = page
@@ -270,41 +273,51 @@ func (s *Server) serveEvents(w http.ResponseWriter, r *http.Request, root *Root,
 			"took", time.Since(start))
 	}
 
+	// Subscribe before completing the upgrade, so a change made as soon as the
+	// page sees the socket open is not missed; it waits in notify.
 	notify, cancel := s.hub.Subscribe(ws)
 	defer cancel()
+
+	// Accept refuses an Origin that does not match the Host, so another site
+	// open in the browser cannot subscribe to this server's file changes.
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		s.log.Warn("live reload upgrade failed", "page", page, "err", err)
+		return
+	}
+	defer conn.CloseNow() //nolint:errcheck
+
+	// The page sends nothing. CloseRead discards its frames, answers pings
+	// and close frames, and cancels ctx when the page goes away. The request
+	// context is not used once the connection is hijacked.
+	ctx := conn.CloseRead(context.Background())
 
 	connected := time.Now()
 	reloads := 0
 	if debug {
-		s.log.Debug("sse connect", "page", page)
+		s.log.Debug("reload connect", "page", page)
 		defer func() {
-			s.log.Debug("sse disconnect", "page", page, "reloads", reloads, "dur", time.Since(connected))
+			s.log.Debug("reload disconnect", "page", page, "reloads", reloads, "dur", time.Since(connected))
 		}()
 	}
 
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	w.WriteHeader(http.StatusOK)
-	if _, err := io.WriteString(w, ": connected\n\n"); err != nil {
-		return
-	}
-	flusher.Flush()
-
 	for {
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		case <-notify:
-			if _, err := io.WriteString(w, "event: reload\ndata: 1\n\n"); err != nil {
+			wctx, done := context.WithTimeout(ctx, reloadWriteTimeout)
+			err := conn.Write(wctx, websocket.MessageText, []byte("reload"))
+			done()
+			if err != nil {
 				if debug {
-					s.log.Debug("sse reload write failed", "page", page, "err", err)
+					s.log.Debug("reload write failed", "page", page, "err", err)
 				}
 				return
 			}
-			flusher.Flush()
 			reloads++
 			if debug {
-				s.log.Debug("sse reload sent", "page", page)
+				s.log.Debug("reload sent", "page", page)
 			}
 		}
 	}
