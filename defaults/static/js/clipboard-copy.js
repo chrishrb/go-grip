@@ -58,13 +58,15 @@ function showSuccess(button) {
   const originalLabel = button.getAttribute('aria-label') || 'Copy';
   const feedback = button.getAttribute('data-copy-feedback') || 'Copied!';
   
+  const direction = 'tooltipped-' + (button.getAttribute('data-tooltip-direction') || 'w');
+
   // Add success state
-  button.classList.add('ClipboardButton--success', 'tooltipped', 'tooltipped-w');
+  button.classList.add('ClipboardButton--success', 'tooltipped', direction);
   button.setAttribute('aria-label', feedback);
   
   // Reset after 2 seconds
   setTimeout(() => {
-    button.classList.remove('ClipboardButton--success', 'tooltipped', 'tooltipped-w');
+    button.classList.remove('ClipboardButton--success', 'tooltipped', direction);
     button.setAttribute('aria-label', originalLabel);
   }, 2000);
 }

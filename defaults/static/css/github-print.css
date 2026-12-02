@@ -348,6 +348,12 @@
 
   /* ========== MERMAID DIAGRAMS ========== */
   /* Mermaid diagrams should be handled gracefully */
+  .mermaid-header-actions,
+  .mermaid-viewer-control-panel,
+  .mermaid-modal {
+    display: none !important;
+  }
+
   .mermaid {
     page-break-inside: avoid !important;
     border: 1pt solid #ddd !important;
