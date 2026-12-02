@@ -1,17 +1,16 @@
 package internal
 
 import (
-	"bufio"
 	"context"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"testing"
 
+	"github.com/coder/websocket"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -95,41 +94,22 @@ func TestEventsStreamWithDebugLogging(t *testing.T) {
 	ts := httptest.NewServer(server.newHandler(http.Dir(dir)))
 	defer ts.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+eventsPath+"?path="+url.QueryEscape("/docs/a.md"), nil)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	resp, err := ts.Client().Do(req)
-	if err != nil {
-		t.Fatalf("get events: %v", err)
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	reader := bufio.NewReader(resp.Body)
-	if line, err := reader.ReadString('\n'); err != nil || line != ": connected\n" {
-		t.Fatalf("expected the connected comment first, got %q (%v)", line, err)
-	}
-	waitForLog(t, buf, "sse connect page=/docs/a.md")
+	ctx := context.Background()
+	conn := dialReload(ctx, t, ts, "/docs/a.md")
+	defer conn.CloseNow() //nolint:errcheck
+	waitForLog(t, buf, "reload connect page=/docs/a.md")
 	waitForLog(t, buf, "watch set page=/docs/a.md files=1 dirs=0 took=")
 
 	src.events <- fsnotify.Event{Name: filepath.Join(dir, "docs", "a.md"), Op: fsnotify.Write}
-	for {
-		line, err := reader.ReadString('\n')
-		if err != nil {
-			t.Fatalf("read: %v", err)
-		}
-		if line == "event: reload\n" {
-			break
-		}
-	}
-	waitForLog(t, buf, "sse reload sent page=/docs/a.md")
+	readReload(ctx, t, conn)
+	waitForLog(t, buf, "reload sent page=/docs/a.md")
 	waitForLog(t, hubLog, "debounce fire sub=1 page=/docs/a.md coalesced=1")
 
-	cancel()
-	waitForLog(t, buf, "sse disconnect page=/docs/a.md reloads=1 dur=")
-	waitForLog(t, buf, "request method=GET path="+eventsPath+" status=200")
+	if err := conn.Close(websocket.StatusNormalClosure, ""); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	waitForLog(t, buf, "reload disconnect page=/docs/a.md reloads=1 dur=")
+	waitForLog(t, buf, "request method=GET path="+eventsPath+" status=101")
 }
 
 func TestEventsRejectionLogsWarning(t *testing.T) {

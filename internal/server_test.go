@@ -1,8 +1,8 @@
 package internal
 
 import (
-	"bufio"
 	"context"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +15,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/fsnotify/fsnotify"
 )
 
@@ -688,6 +689,34 @@ func reloadServer(t *testing.T) (*Server, *fakeSource) {
 	return server, src
 }
 
+// dialReload opens the live reload socket for page on ts.
+func dialReload(ctx context.Context, t *testing.T, ts *httptest.Server, page string) *websocket.Conn {
+	t.Helper()
+	u := "ws" + strings.TrimPrefix(ts.URL, "http") + eventsPath + "?path=" + url.QueryEscape(page)
+	conn, resp, err := websocket.Dial(ctx, u, nil)
+	if err != nil {
+		t.Fatalf("dial %s: %v", page, err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("expected status %d, got %d", http.StatusSwitchingProtocols, resp.StatusCode)
+	}
+	return conn
+}
+
+// readReload waits for one message on conn and checks it is a reload.
+func readReload(ctx context.Context, t *testing.T, conn *websocket.Conn) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	typ, msg, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("waiting for the reload message: %v", err)
+	}
+	if typ != websocket.MessageText || string(msg) != "reload" {
+		t.Fatalf("expected a text reload message, got %v %q", typ, msg)
+	}
+}
+
 func TestEventsStreamsReload(t *testing.T) {
 	t.Parallel()
 
@@ -696,61 +725,23 @@ func TestEventsStreamsReload(t *testing.T) {
 	ts := httptest.NewServer(server.newHandler(http.Dir(dir)))
 	defer ts.Close()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/__grip/events?path="+url.QueryEscape("/docs/a.md"), nil)
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	resp, err := ts.Client().Do(req)
-	if err != nil {
-		t.Fatalf("get events: %v", err)
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("expected status %d, got %d", http.StatusOK, resp.StatusCode)
-	}
-	if got := resp.Header.Get("Content-Type"); got != "text/event-stream" {
-		t.Fatalf("expected text/event-stream, got %q", got)
-	}
-
-	reader := bufio.NewReader(resp.Body)
-	line, err := reader.ReadString('\n')
-	if err != nil || line != ": connected\n" {
-		t.Fatalf("expected the connected comment first, got %q (%v)", line, err)
-	}
-	if _, err := reader.ReadString('\n'); err != nil {
-		t.Fatalf("read blank line: %v", err)
-	}
+	ctx := context.Background()
+	conn := dialReload(ctx, t, ts, "/docs/a.md")
+	defer conn.CloseNow() //nolint:errcheck
 
 	// An unrelated file in the same folder must not reload the page.
 	src.events <- fsnotify.Event{Name: filepath.Join(dir, "docs", "b.md"), Op: fsnotify.Write}
 	src.events <- fsnotify.Event{Name: filepath.Join(dir, "docs", "a.md"), Op: fsnotify.Write}
+	readReload(ctx, t, conn)
 
-	got := make(chan string, 1)
-	go func() {
-		var buf strings.Builder
-		for range 2 {
-			l, err := reader.ReadString('\n')
-			if err != nil {
-				break
-			}
-			buf.WriteString(l)
-		}
-		got <- buf.String()
-	}()
-	select {
-	case s := <-got:
-		if s != "event: reload\ndata: 1\n" {
-			t.Fatalf("expected a reload event, got %q", s)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for the reload event")
-	}
+	// The socket stays open for the next change.
+	src.events <- fsnotify.Event{Name: filepath.Join(dir, "docs", "a.md"), Op: fsnotify.Write}
+	readReload(ctx, t, conn)
 
 	// Disconnecting releases the folder watch.
-	cancel()
+	if err := conn.Close(websocket.StatusNormalClosure, ""); err != nil {
+		t.Fatalf("close: %v", err)
+	}
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		_, removed := src.calls()
@@ -761,6 +752,104 @@ func TestEventsStreamsReload(t *testing.T) {
 			t.Fatalf("expected the docs folder watch to be released, removed %q", removed)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// More pages than a browser's six-connection HTTP/1.1 limit stay connected
+// at once, and each gets only its own reload. The browser limit itself is
+// not reproducible with a Go client.
+func TestEventsManyPagesReloadIndependently(t *testing.T) {
+	t.Parallel()
+
+	const pages = 12
+	files := map[string]string{}
+	for i := range pages {
+		files[fmt.Sprintf("p%d.md", i)] = "# P\n"
+	}
+	dir := writeTree(t, files)
+	server, src := reloadServer(t)
+	ts := httptest.NewServer(server.newHandler(http.Dir(dir)))
+	defer ts.Close()
+
+	ctx := context.Background()
+	conns := make([]*websocket.Conn, pages)
+	for i := range pages {
+		conns[i] = dialReload(ctx, t, ts, fmt.Sprintf("/p%d.md", i))
+		defer conns[i].CloseNow() //nolint:errcheck
+	}
+	for i := range pages {
+		src.events <- fsnotify.Event{Name: filepath.Join(dir, fmt.Sprintf("p%d.md", i)), Op: fsnotify.Write}
+	}
+	for i := range pages {
+		readReload(ctx, t, conns[i])
+	}
+}
+
+func TestEventsReleasesWatchWhenPageVanishes(t *testing.T) {
+	t.Parallel()
+
+	dir := writeTree(t, map[string]string{"docs/a.md": "# A\n"})
+	server, src := reloadServer(t)
+	ts := httptest.NewServer(server.newHandler(http.Dir(dir)))
+	defer ts.Close()
+
+	conn := dialReload(context.Background(), t, ts, "/docs/a.md")
+	// Drop the TCP connection without a close frame, as a killed tab would.
+	if err := conn.CloseNow(); err != nil {
+		t.Fatalf("close now: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		_, removed := src.calls()
+		if len(removed) == 1 && removed[0] == filepath.Join(dir, "docs") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("expected the docs folder watch to be released, removed %q", removed)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestEventsAcceptsSameOriginUpgrade(t *testing.T) {
+	t.Parallel()
+
+	dir := writeTree(t, map[string]string{"a.md": "# A\n"})
+	server, src := reloadServer(t)
+	ts := httptest.NewServer(server.newHandler(http.Dir(dir)))
+	defer ts.Close()
+
+	// Browsers always send Origin on a WebSocket upgrade.
+	u := "ws" + strings.TrimPrefix(ts.URL, "http") + eventsPath + "?path=/a.md"
+	header := http.Header{"Origin": []string{ts.URL}}
+	ctx := context.Background()
+	conn, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPHeader: header})
+	if err != nil {
+		t.Fatalf("expected a same-origin upgrade to be accepted: %v", err)
+	}
+	defer conn.CloseNow() //nolint:errcheck
+
+	src.events <- fsnotify.Event{Name: filepath.Join(dir, "a.md"), Op: fsnotify.Write}
+	readReload(ctx, t, conn)
+}
+
+func TestEventsRejectsCrossOriginUpgrade(t *testing.T) {
+	t.Parallel()
+
+	dir := writeTree(t, map[string]string{"a.md": "# A\n"})
+	server, _ := reloadServer(t)
+	ts := httptest.NewServer(server.newHandler(http.Dir(dir)))
+	defer ts.Close()
+
+	u := "ws" + strings.TrimPrefix(ts.URL, "http") + eventsPath + "?path=/a.md"
+	header := http.Header{"Origin": []string{"https://evil.example"}}
+	conn, resp, err := websocket.Dial(context.Background(), u, &websocket.DialOptions{HTTPHeader: header})
+	if err == nil {
+		conn.CloseNow() //nolint:errcheck
+		t.Fatal("expected a cross-origin upgrade to be refused")
+	}
+	if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected status %d, got %v", http.StatusForbidden, resp)
 	}
 }
 
