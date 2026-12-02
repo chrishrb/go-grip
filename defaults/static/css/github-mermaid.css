@@ -37,31 +37,54 @@
   position: relative;
 }
 
-.mermaid-viewport svg { 
-  padding-bottom: 120px;
+/* The viewport clips the diagram; let the "Copied!" tooltip overflow freely */
+.markdown-body pre.mermaid {
+  overflow: visible;
 }
 
+/* Centered at natural size like GitHub; the panels overlay the diagram.
+   min-height keeps the top-right actions (50px) and the zoom panel
+   (101px + 12px inset) from overlapping on very short diagrams. */
+.mermaid-viewport {
+  min-height: 132px;
+}
+
+.mermaid-viewport svg {
+  display: block;
+  margin: 0 auto;
+}
+
+/* Zoom/pan panel (bottom-right), matches GitHub's viewscreen panel */
 .mermaid-viewer-control-panel {
   position: absolute;
-  bottom: 1em;
-  right: 1em;
+  bottom: 12px;
+  right: 12px;
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: .2em;
+  grid-template-columns: 32px 32px 32px;
+  gap: 2.4px;
   z-index: 10;
 }
 
 .mermaid-viewer-control-panel>button {
-  padding: 5px 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
 }
 
+/* GitHub .btn (Primer "default" button) */
 .mermaid-toolbar-btn {
-  color: #35292e;
+  color: #25292e;
   background-color: #f6f8fa;
+  border: 1px solid #d1d9e0;
+  border-radius: 6px;
+  box-shadow: 0 1px 0 0 #1f23280a;
   transition: 80ms cubic-bezier(0.33, 1, 0.68, 1);
   transition-property: color, background-color, box-shadow, border-color;
   position: relative;
-  display: inline-block;
+  box-sizing: border-box;
   font-size: 14px;
   font-weight: var(--base-text-weight-medium, 500);
   line-height: 20px;
@@ -69,31 +92,60 @@
   vertical-align: middle;
   cursor: pointer;
   user-select: none;
-  border: 1px solid #d1d9e0;
-  border-radius: 6px;
   appearance: none;
+}
+
+.mermaid-toolbar-btn:hover {
+  background-color: #eff2f5;
+  border-color: #d1d9e0;
+  transition-duration: .1s;
+}
+
+.mermaid-toolbar-btn:active {
+  background-color: #e6eaef;
+  border-color: #d1d9e0;
+  transition: none;
+}
+
+.mermaid-toolbar-btn:focus {
+  outline: none;
+}
+
+.mermaid-toolbar-btn:focus-visible {
+  outline: 2px solid #0969da;
+  outline-offset: -2px;
+  box-shadow: none;
+}
+
+.mermaid-toolbar-btn .octicon {
+  display: block;
+  color: #59636e;
+  fill: currentColor;
 }
 
 [data-theme="dark"] .mermaid-toolbar-btn {
   color: #f0f6fc;
   background-color: #212830;
-  border: 1px solid rgb(61, 68, 77);
-}
-
-.mermaid-toolbar-btn:hover {
-  background-color: #eff2f5;
+  border-color: #3d444d;
+  box-shadow: none;
 }
 
 [data-theme="dark"] .mermaid-toolbar-btn:hover {
-  background-color: #212830;
-}
-
-.mermaid-toolbar-btn:active {
-  background-color: #e6eaef;
+  background-color: #262c36;
+  border-color: #3d444d;
 }
 
 [data-theme="dark"] .mermaid-toolbar-btn:active {
-  background-color: #212830;
+  background-color: #2a313c;
+  border-color: #3d444d;
+}
+
+[data-theme="dark"] .mermaid-toolbar-btn:focus-visible {
+  outline-color: #1f6feb;
+}
+
+[data-theme="dark"] .mermaid-toolbar-btn .octicon {
+  color: #9198a1;
 }
 
 .mermaid-viewer-control-panel>.zoom-in {
@@ -129,4 +181,146 @@
 .mermaid-viewer-control-panel>.right {
   grid-column: 3;
   grid-row: 2;
+}
+
+/* Top-right actions (expand + copy): GitHub's .js-render-block-actions */
+.mermaid-header-actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding-right: 8px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  z-index: 10;
+}
+
+.mermaid-header-actions>.mermaid-toolbar-btn {
+  display: inline-flex;
+  width: auto;
+  height: auto;
+  padding: 0;
+  margin: 8px 0;
+}
+
+.mermaid-header-actions>.mermaid-toolbar-btn.expand {
+  margin-right: 8px;
+}
+
+.mermaid-header-actions .mermaid-toolbar-btn .octicon {
+  margin: 8px;
+}
+
+/* clipboard-copy defaults from github-clipboard.css, reset to the .btn look */
+.mermaid-header-actions .octicon-copy,
+.mermaid-header-actions .js-clipboard-copy-icon {
+  fill: currentColor !important;
+  color: #59636e;
+}
+
+[data-theme="dark"] .mermaid-header-actions .octicon-copy,
+[data-theme="dark"] .mermaid-header-actions .js-clipboard-copy-icon {
+  color: #9198a1;
+}
+
+.mermaid-header-actions .octicon-check,
+.mermaid-header-actions .js-clipboard-check-icon {
+  fill: currentColor !important;
+  color: #1a7f37 !important;
+}
+
+[data-theme="dark"] .mermaid-header-actions .octicon-check,
+[data-theme="dark"] .mermaid-header-actions .js-clipboard-check-icon {
+  color: #3fb950 !important;
+}
+
+/* Expanded diagram modal: GitHub's details-dialog.Box--overlay.render-full-screen */
+.mermaid-modal {
+  position: fixed;
+  inset: 0 auto auto 50%;
+  transform: translateX(-50%);
+  margin: 10vh auto;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 90vw;
+  height: auto;
+  max-height: 80vh;
+  padding: 16px;
+  overflow: auto;
+  color: #1f2328;
+  background-color: #ffffff;
+  background-clip: padding-box;
+  border: 1px solid #d1d9e0;
+  border-radius: 6px;
+  box-shadow: 0 0 18px rgba(0, 0, 0, 0.4);
+  font-size: 14px;
+}
+
+.mermaid-modal[open] {
+  animation: mermaid-modal-fade-in .3s ease-in-out;
+}
+
+@keyframes mermaid-modal-fade-in {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+.mermaid-modal::backdrop {
+  background-color: #c8d1da66;
+}
+
+[data-theme="dark"] .mermaid-modal {
+  color: #f0f6fc;
+  background-color: #0d1117;
+  border-color: #3d444d;
+}
+
+[data-theme="dark"] .mermaid-modal::backdrop {
+  background-color: #21283066;
+}
+
+.mermaid-modal-body {
+  padding: 16px;
+}
+
+.mermaid-modal-diagram {
+  position: relative;
+  min-height: 125px;
+}
+
+.mermaid-modal .mermaid-viewport {
+  height: auto;
+  min-height: 0;
+}
+
+/* Close button: GitHub's .Link--muted.btn-link.render-full-screen-close */
+.mermaid-modal-close {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  padding: 4px;
+  color: #59636e;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  line-height: 0;
+}
+
+.mermaid-modal-close:hover {
+  color: #0969da;
+}
+
+[data-theme="dark"] .mermaid-modal-close {
+  color: #9198a1;
+}
+
+[data-theme="dark"] .mermaid-modal-close:hover {
+  color: #4493f8;
+}
+
+.mermaid-modal-close .octicon {
+  display: inline-block;
+  vertical-align: text-bottom;
+  fill: currentColor;
 }
