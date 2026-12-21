@@ -33,7 +33,7 @@
         ];
         # Only for updating vendorHas
         # vendorHash = "sha256-RRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRRR=";
-        vendorHash = "sha256-Bc1hWmz5Auh55CzwF83k4Q4eVdik/SPWKT7aRgUh+b4=";
+        vendorHash = "sha256-jIc4OjBIpJJQ32zhStQVoB0N5estTSLO8cpg3ebV0zI=";
       };
     });
     devShells = forAllSystems (pkgs: {
