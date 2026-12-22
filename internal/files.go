@@ -70,12 +70,15 @@ func NewRoot(fsys http.FileSystem) *Root {
 	return &Root{fsys: fsys}
 }
 
+// isMarkdownName reports whether name has a Markdown extension: .md, or .mdc
+// as used by Cursor rules. Letter case is ignored.
 func isMarkdownName(name string) bool {
-	return strings.EqualFold(path.Ext(name), ".md")
+	ext := path.Ext(name)
+	return strings.EqualFold(ext, ".md") || strings.EqualFold(ext, ".mdc")
 }
 
 // Classify reports what urlPath refers to. Markdown is a regular file with
-// a case-insensitive .md extension; a folder named x.md is KindDir.
+// a case-insensitive .md or .mdc extension; a folder named x.md is KindDir.
 func (r *Root) Classify(urlPath string) Kind {
 	f, err := r.fsys.Open(urlPath)
 	if err != nil {

@@ -66,6 +66,7 @@ func TestRootClassify(t *testing.T) {
 	root := NewRoot(http.FS(fstest.MapFS{
 		"a.md":         {Data: []byte("# a\n")},
 		"B.MD":         {Data: []byte("# b\n")},
+		"rule.mdc":     {Data: []byte("# b\n")},
 		"sub/c.md":     {Data: []byte("# c\n")},
 		"x.png":        {Data: []byte("png")},
 		"x.md/keep.md": {Data: []byte("# keep\n")},
@@ -78,6 +79,7 @@ func TestRootClassify(t *testing.T) {
 	}{
 		{name: "markdown", path: "/a.md", want: KindMarkdown},
 		{name: "uppercase markdown", path: "/B.MD", want: KindMarkdown},
+		{name: "cursor rule", path: "/rule.mdc", want: KindMarkdown},
 		{name: "directory", path: "/sub", want: KindDir},
 		{name: "other file", path: "/x.png", want: KindOther},
 		{name: "missing", path: "/nope", want: KindNotFound},

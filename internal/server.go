@@ -553,7 +553,7 @@ func (s *Server) pageTitle(filename string) string {
 func formatFilenameTitle(filename string) string {
 	filename = path.Base(filename)
 	extension := path.Ext(filename)
-	if strings.EqualFold(extension, ".md") {
+	if isMarkdownName(filename) {
 		filename = strings.TrimSuffix(filename, extension)
 	}
 
