@@ -238,6 +238,7 @@ func TestFormatFilenameTitle(t *testing.T) {
 		{name: "uses basename", filename: "/docs/getting-started.md", want: "Getting Started"},
 		{name: "preserves acronym", filename: "README.md", want: "README"},
 		{name: "strips uppercase extension", filename: "release_notes.MD", want: "Release Notes"},
+		{name: "strips cursor rule extension", filename: "code_style.mdc", want: "Code Style"},
 		{name: "collapses separators and whitespace", filename: "  release---notes__v2.md", want: "Release Notes V2"},
 		{name: "supports unicode", filename: "überblick-plan.md", want: "Überblick Plan"},
 		{name: "falls back for empty stem", filename: ".md", want: ""},
