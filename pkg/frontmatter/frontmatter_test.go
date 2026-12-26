@@ -236,3 +236,18 @@ func TestRenderTable_SingleKey(t *testing.T) {
 		t.Errorf("single key/value not rendered correctly: %s", s)
 	}
 }
+
+func TestRenderTable_YAMLAlias(t *testing.T) {
+	fm := []byte("base: &x shared\ncopy: *x\nlist: [*x, other]\n")
+	out, err := frontmatter.RenderTable(fm)
+	if err != nil {
+		t.Fatalf("RenderTable error: %v", err)
+	}
+	got := string(out)
+	if !strings.Contains(got, "<th>copy</th><td>shared</td>") {
+		t.Errorf("alias value not resolved, got:\n%s", got)
+	}
+	if !strings.Contains(got, "<td>[shared, other]</td>") {
+		t.Errorf("alias inside sequence not resolved, got:\n%s", got)
+	}
+}

@@ -118,7 +118,7 @@ func RenderTable(fm []byte) ([]byte, error) {
 }
 
 // nodeToString converts a yaml.Node value to a human-readable string.
-// Scalars return their value directly; sequences and mappings use fmt.Sprintf.
+// Scalars return their value directly; aliases resolve to the anchored node; sequences and mappings use fmt.Sprintf.
 func nodeToString(n *yaml.Node) string {
 	switch n.Kind {
 	case yaml.ScalarNode:
@@ -135,6 +135,12 @@ func nodeToString(n *yaml.Node) string {
 			parts = append(parts, nodeToString(n.Content[i])+": "+nodeToString(n.Content[i+1]))
 		}
 		return fmt.Sprintf("{%s}", strings.Join(parts, ", "))
+	case yaml.AliasNode:
+		// n.Value holds only the anchor name; show the aliased value instead.
+		if n.Alias != nil {
+			return nodeToString(n.Alias)
+		}
+		return n.Value
 	default:
 		return n.Value
 	}
